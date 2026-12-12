@@ -82,6 +82,7 @@ When you cancel a reply with Esc, Claude Code skips the `Stop` hook. So the mark
 | `PollIntervalMinutes` | `2` | how often usage is fetched |
 | `ThinkingDelaySeconds` | `60` | how long a reply must run before the screens appear |
 | `AutoRefreshLogin` | `true` | refresh an expired login through the CLI (see above) |
+| `SessionWarningPercent` | `90` | one short macOS notification per session window once this much is used; `0` turns it off |
 | `ClaudeCli` | `""` | path to `claude`; empty searches the usual places |
 | `CelebrationSound` | `true` | play the melody when a window resets |
 | `SoundWindows` | daily 8–22 | when the melody may play, see below |

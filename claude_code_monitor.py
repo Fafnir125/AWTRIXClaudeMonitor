@@ -39,6 +39,7 @@ DEFAULTS = {
     "ClaudeCli": "",
     # Refresh an expired keychain login with a one-word Haiku prompt via the Claude CLI.
     "AutoRefreshLogin": True,
+    "SessionWarningPercent": 90,
     # Read by thinking_hook.sh: how long a turn must run before the screens appear.
     "ThinkingDelaySeconds": 60,
     # Seven [start, end] hour pairs, Monday first; end may exceed 24 to run past midnight.
@@ -258,7 +259,7 @@ class Awtrix:
 # --- GIF writer + Clawd icons ----------------------------------------------------------
 
 # Keep the blue in the orange low: on the LEDs it quickly looks washed out.
-PALETTE = [(0, 0, 0), (0xFF, 0x74, 0x20), (0x2E, 0xA8, 0xFF), (0xE9, 0xE9, 0xED),
+PALETTE = [(0, 0, 0), (0xFF, 0x80, 0x33), (0x2E, 0xA8, 0xFF), (0xE9, 0xE9, 0xED),
            (0x1D, 0x6F, 0xA8), (0x59, 0xD0, 0xFF), (0x4A, 0x4F, 0x5E), (0, 0, 0)]
 ORANGE_I, EYE_I, WHITE_I, SADEYE_I, TEAR_I, GREY_I = 1, 2, 3, 4, 5, 6
 
@@ -331,7 +332,7 @@ def clawd_icons():
 
 # --- Screen composer -------------------------------------------------------------------
 
-CYAN, ORANGE, PURPLE = "#59d0ff", "#ff7420", "#9184d9"
+CYAN, ORANGE, PURPLE = "#59d0ff", "#ff8033", "#9184d9"
 DIM_PURPLE, GREY, DIM_GREY, RED = "#2b2650", "#4a4f5e", "#23262f", "#ff1400"
 
 FONT = {
@@ -509,6 +510,7 @@ class Monitor:
         self.last_refresh = 0.0
         self.needs_login = False
         self.last_login_warning = 0.0
+        self.session_warned = False
         self.active = False
         self.lock = threading.Lock()
 
@@ -591,6 +593,18 @@ class Monitor:
         log.warning("%s - run: claude auth login", problem)
         self.notify(f"{problem} - run in Terminal: claude auth login")
 
+    def warn_session(self, usage):
+        """One short notification per session window once the limit is nearly used up."""
+        limit = self.cfg["SessionWarningPercent"]
+        if not limit or usage["session"] < limit:
+            self.session_warned = False
+            return
+        if self.session_warned:
+            return
+        self.session_warned = True
+        reset = usage["session_reset"]
+        self.notify(f"Session {usage['session']}% used" + (f", resets at {reset.astimezone():%H:%M}" if reset else ""))
+
     @staticmethod
     def notify(message):
         try:
@@ -650,6 +664,7 @@ class Monitor:
             self.detect_window_reset(self.snapshot, value)
             self.snapshot, self.stale, self.failures = value, False, 0
             self.needs_login = False
+            self.warn_session(value)
         elif kind == "unauthorized":
             self.mark_stale("usage endpoint rejected the token (401/403)", needs_login=True)
         elif kind == "ratelimited":
