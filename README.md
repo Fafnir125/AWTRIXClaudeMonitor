@@ -82,7 +82,7 @@ When you cancel a reply with Esc, Claude Code skips the `Stop` hook. So the mark
 | `PollIntervalMinutes` | `2` | how often usage is fetched |
 | `ThinkingDelaySeconds` | `60` | how long a reply must run before the screens appear |
 | `AutoRefreshLogin` | `true` | refresh an expired login through the CLI (see above) |
-| `SessionWarningPercent` | `90` | once this much of the session is used, the clock shows a short warning (8 seconds, once per session window, even while Claude is idle); `0` turns it off |
+| `SessionWarningPercent` | `85` | once this much of the session is used, the clock shows a short warning (8 seconds, once per session window, even while Claude is idle); `0` turns it off |
 | `SessionWarningSound` | two short beeps | [RTTTL](https://en.wikipedia.org/wiki/Ring_Tone_Text_Transfer_Language) tone for that warning, only within `SoundWindows`; `""` keeps it silent |
 | `ClaudeCli` | `""` | path to `claude`; empty searches the usual places |
 | `CelebrationSound` | `true` | play the melody when a window resets |

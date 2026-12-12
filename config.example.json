@@ -3,7 +3,7 @@
   "PollIntervalMinutes": 2,
   "ThinkingDelaySeconds": 60,
   "AutoRefreshLogin": true,
-  "SessionWarningPercent": 90,
+  "SessionWarningPercent": 85,
   "ClaudeCli": "",
   "CelebrationSound": true,
   "SoundWindows": [[8, 22], [8, 22], [8, 22], [8, 22], [8, 22], [8, 22], [8, 22]]

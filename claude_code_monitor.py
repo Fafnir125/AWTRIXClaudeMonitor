@@ -39,7 +39,7 @@ DEFAULTS = {
     "ClaudeCli": "",
     # Refresh an expired keychain login with a one-word Haiku prompt via the Claude CLI.
     "AutoRefreshLogin": True,
-    "SessionWarningPercent": 90,
+    "SessionWarningPercent": 85,
     "SessionWarningSound": "warn:d=16,o=6,b=160:e,p,e",
     # Read by thinking_hook.sh: how long a turn must run before the screens appear.
     "ThinkingDelaySeconds": 60,
