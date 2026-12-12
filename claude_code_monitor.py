@@ -259,7 +259,7 @@ class Awtrix:
 # --- GIF writer + Clawd icons ----------------------------------------------------------
 
 # Keep the blue in the orange low: on the LEDs it quickly looks washed out.
-PALETTE = [(0, 0, 0), (0xFF, 0x80, 0x33), (0x2E, 0xA8, 0xFF), (0xE9, 0xE9, 0xED),
+PALETTE = [(0, 0, 0), (0xFF, 0x74, 0x20), (0x2E, 0xA8, 0xFF), (0xE9, 0xE9, 0xED),
            (0x1D, 0x6F, 0xA8), (0x59, 0xD0, 0xFF), (0x4A, 0x4F, 0x5E), (0, 0, 0)]
 ORANGE_I, EYE_I, WHITE_I, SADEYE_I, TEAR_I, GREY_I = 1, 2, 3, 4, 5, 6
 
@@ -332,7 +332,7 @@ def clawd_icons():
 
 # --- Screen composer -------------------------------------------------------------------
 
-CYAN, ORANGE, PURPLE = "#59d0ff", "#ff8033", "#9184d9"
+CYAN, ORANGE, PURPLE = "#59d0ff", "#ff7420", "#9184d9"
 DIM_PURPLE, GREY, DIM_GREY, RED = "#2b2650", "#4a4f5e", "#23262f", "#ff1400"
 
 FONT = {
