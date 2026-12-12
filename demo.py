@@ -26,6 +26,7 @@ scenarios = [
     ("Week normal (52 %)", lambda: screens.week(52, timedelta(days=2))),
     ("Week critical (95 %, red)", lambda: screens.week(95, timedelta(hours=12))),
     ("No fresh data (grey with !)", lambda: screens.data_issue(45, timedelta(hours=2))),
+    ("Claude login expired (LOGIN)", lambda: screens.login_needed()),
 ]
 
 try:

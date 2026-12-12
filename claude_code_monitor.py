@@ -19,7 +19,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(HERE, "config.json")
@@ -50,6 +50,7 @@ SESSION_APP, WEEK_APP, ISSUE_APP = "claude_session", "claude_week", "claude_issu
 # thinking_hook.sh keeps a file per session here while a turn runs longer than 60 s.
 THINKING_DIR = os.path.join(HERE, "thinking")
 THINKING_STALE_SECONDS = 90
+LOGIN_WARNING_DAYS = 3
 
 
 def thinking_active():
@@ -95,6 +96,8 @@ def parse_time(value):
 # --- Credentials (macOS keychain instead of ~/.claude/.credentials.json) ---------------
 
 def read_credentials(service):
+    """None means logged out. A keychain that does not answer (e.g. while the Mac wakes
+    up) raises TimeoutExpired instead."""
     try:
         raw = subprocess.run(
             ["security", "find-generic-password", "-s", service, "-w"],
@@ -105,8 +108,10 @@ def read_credentials(service):
             return None
         expires = oauth.get("expiresAt")
         expires_at = datetime.fromtimestamp(expires / 1000, timezone.utc) if expires else datetime.max.replace(tzinfo=timezone.utc)
-        return token, expires_at
-    except (subprocess.SubprocessError, ValueError, KeyError, TypeError) as ex:
+        ends = oauth.get("refreshTokenExpiresAt")
+        login_ends = datetime.fromtimestamp(ends / 1000, timezone.utc) if ends else None
+        return token, expires_at, login_ends
+    except (subprocess.CalledProcessError, ValueError, KeyError, TypeError) as ex:
         log.warning("Could not read credentials: %s", type(ex).__name__)
         return None
 
@@ -338,7 +343,9 @@ FONT = {
     "%": ["11001", "11010", "00100", "01011", "10011"],
     "d": ["001", "001", "111", "101", "111"], "h": ["100", "100", "111", "101", "101"],
     "W": ["10001", "10001", "10101", "10101", "01010"], "E": ["111", "100", "111", "100", "111"],
-    "K": ["101", "101", "110", "101", "101"], "!": ["1", "1", "1", "0", "1"],
+    "K": ["101", "101", "110", "101", "101"], "L": ["100", "100", "100", "100", "111"],
+    "O": ["111", "101", "101", "101", "111"], "G": ["111", "100", "101", "101", "111"],
+    "I": ["1", "1", "1", "1", "1"], "N": ["1001", "1101", "1011", "1001", "1001"], "!": ["1", "1", "1", "0", "1"],
 }
 
 
@@ -452,6 +459,11 @@ class Screens:
         self._text(grid, 15, 1, "!", ORANGE)
         return self._app(grid, "clawd_grey")
 
+    def login_needed(self):
+        grid = self._grid()
+        self._text(grid, 31 - self._text_width("LOGIN"), 1, "LOGIN", ORANGE)
+        return self._app(grid, "clawd_grey")
+
 
 # --- Worker ----------------------------------------------------------------------------
 
@@ -494,6 +506,8 @@ class Monitor:
         self.rotation_disabled = False
         self.icons_uploaded = False
         self.last_refresh = 0.0
+        self.needs_login = False
+        self.last_login_warning = 0.0
         self.active = False
         self.lock = threading.Lock()
 
@@ -562,31 +576,52 @@ class Monitor:
             self.push_screens()
 
     def mark_stale(self, reason, needs_login=False):
-        if not self.stale:
+        if not self.stale or needs_login != self.needs_login:
             log.info("Display is now stale: %s", reason)
-            if needs_login:
-                self.notify("Claude login expired - run `claude` in Terminal and type /login")
-        self.stale = True
+        self.stale, self.needs_login = True, needs_login
+        if needs_login:
+            self.warn_login("Claude login expired")
+
+    def warn_login(self, problem):
+        """Once a day and only in the daytime, so the warning is not lost overnight."""
+        if time.time() - self.last_login_warning < 86400 or not 9 <= datetime.now().hour < 21:
+            return
+        self.last_login_warning = time.time()
+        log.warning("%s - run: claude auth login", problem)
+        self.notify(f"{problem} - run in Terminal: claude auth login")
 
     @staticmethod
     def notify(message):
-        subprocess.run(["osascript", "-e", f'display notification "{message}" with title "AWTRIXClaudeMonitor"'],
-                       capture_output=True, timeout=10, check=False)
+        try:
+            subprocess.run(["osascript", "-e", f'display notification "{message}" with title "AWTRIXClaudeMonitor"'],
+                           capture_output=True, timeout=10, check=False)
+        except (OSError, subprocess.SubprocessError) as ex:
+            log.warning("Notification failed: %s", type(ex).__name__)
 
     def update_state(self):
-        creds = read_credentials(self.cfg["KeychainService"])
+        try:
+            creds = read_credentials(self.cfg["KeychainService"])
+        except subprocess.TimeoutExpired:
+            return self.transient_failure("keychain timeout")
         if creds is None:
             return self.mark_stale("credentials missing or unreadable", needs_login=True)
-        token, expires_at = creds
+        token, expires_at, login_ends = creds
         t = now()
+
+        # A login lasts four weeks, no matter how often the CLI refreshes the token.
+        if login_ends and login_ends - t < timedelta(days=LOGIN_WARNING_DAYS):
+            self.warn_login(f"Claude login ends on {login_ends.astimezone():%d %b}")
 
         # The desktop app keeps its own login and never refreshes the keychain entry, so
         # let the Claude CLI refresh it with a tiny prompt (at most every 30 minutes).
         if expires_at <= t and self.cfg["AutoRefreshLogin"] and time.time() - self.last_refresh > 1800:
             self.last_refresh = time.time()
             refresh_login(self.cfg["ClaudeCli"])
-            creds = read_credentials(self.cfg["KeychainService"]) or creds
-            token, expires_at = creds
+            try:
+                creds = read_credentials(self.cfg["KeychainService"]) or creds
+            except subprocess.TimeoutExpired:
+                return self.transient_failure("keychain timeout")
+            token, expires_at, _ = creds
 
         # An expired token only means Claude Code is idle; keep the last reading,
         # minus windows that have reset since.
@@ -613,6 +648,7 @@ class Monitor:
                 log.info("Usage data is fresh: session %s%%, weekly %s%%", value["session"], value["week"])
             self.detect_window_reset(self.snapshot, value)
             self.snapshot, self.stale, self.failures = value, False, 0
+            self.needs_login = False
         elif kind == "unauthorized":
             self.mark_stale("usage endpoint rejected the token (401/403)", needs_login=True)
         elif kind == "ratelimited":
@@ -620,10 +656,13 @@ class Monitor:
             log.info("Rate limited; pausing usage calls for %ss", pause)
             self.paused_until = t.timestamp() + pause
         else:
-            self.failures += 1
-            log.warning("Transient usage failure (%s), %s in a row", value, self.failures)
-            if self.failures >= self.cfg["StaleAfterFailures"]:
-                self.mark_stale(f"{self.failures} consecutive transient failures")
+            self.transient_failure(value)
+
+    def transient_failure(self, reason):
+        self.failures += 1
+        log.warning("Transient usage failure (%s), %s in a row", reason, self.failures)
+        if self.failures >= self.cfg["StaleAfterFailures"]:
+            self.mark_stale(f"{self.failures} consecutive transient failures")
 
     def detect_window_reset(self, prev, cur):
         if prev is None:
@@ -661,7 +700,8 @@ class Monitor:
     def push_screens(self):
         s = self.snapshot or {"session": 0, "session_reset": None}
         if self.stale:
-            self.clock.push_app(ISSUE_APP, self.screens.data_issue(s["session"], until_reset(s["session_reset"])))
+            self.clock.push_app(ISSUE_APP, self.screens.login_needed() if self.needs_login else
+                                self.screens.data_issue(s["session"], until_reset(s["session_reset"])))
             self.clock.remove_app(SESSION_APP)
             self.clock.remove_app(WEEK_APP)
             return

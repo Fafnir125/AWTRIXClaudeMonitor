@@ -16,8 +16,9 @@ Everything else stays as in the original: Clawd walks while you have room, panic
 | <img src="docs/images/panic.gif" width="204" alt="Clawd panicking"> | Clawd panicking, number in red | less than 10 % of the session left |
 | <img src="docs/images/sad.gif" width="204" alt="Clawd crying"> | Clawd crying | session used up |
 | <img src="docs/images/week.gif" width="204" alt="Weekly screen"> | `WEEK` with percent | weekly usage, red above 90 % |
-| <img src="docs/images/issue.gif" width="204" alt="Grey screen with !"> | Grey with an orange `!` | no fresh data (login expired, offline …) |
+| <img src="docs/images/issue.gif" width="204" alt="Grey screen with !"> | Grey with an orange `!` | no fresh data (offline, no answer …) |
 | <img src="docs/images/celebration.gif" width="204" alt="Confetti"> | Confetti and melody | a session or weekly window has reset |
+| `LOGIN` in orange | | the Claude login has expired: run `claude auth login` |
 
 ## What you need
 
@@ -57,6 +58,7 @@ The usage numbers come from the same endpoint that powers the usage bars in Clau
 
 - **Login:** Claude Code stores its login in the macOS keychain under `Claude Code-credentials`. The monitor reads it from there through the `security` command. It never writes it, logs it or sends it anywhere except `api.anthropic.com`.
 - **Keeping it fresh:** The login expires after a few hours. The terminal CLI refreshes it whenever you use it. The **desktop app keeps its own login** and does not update the keychain. So when the stored login has expired, the monitor runs `claude -p "Reply with OK" --model haiku` once, at most every 30 minutes, which makes the CLI refresh it. That is a tiny Haiku request that counts against your plan. Set `"AutoRefreshLogin": false` to switch it off; the clock then shows the last known numbers until you use the CLI yourself.
+- **Once every four weeks:** a Claude Code login ends after 28 days, no matter how often it is refreshed. A macOS notification warns you from three days before. Run `claude auth login` in Terminal and confirm in the browser; the monitor picks up the new login within 2 minutes.
 - **Your numbers are account-wide:** the session and weekly limits cover the desktop app, the CLI and claude.ai together, so the clock shows all of your usage.
 
 ## How "only while thinking" works
@@ -104,7 +106,7 @@ All activity goes to `monitor.log` in this folder.
 | Log says | Fix |
 |---|---|
 | `No route to host` | allow local network access for Python (see above) |
-| `credentials missing or unreadable` | run `claude` in Terminal once and log in; allow keychain access |
+| `credentials missing or unreadable` | run `claude auth login` in Terminal; allow keychain access |
 | `rejected the token (401/403)` | the login expired and could not be refreshed: check that `claude` works in Terminal |
 | `Rate limited` | wait; the monitor pauses on its own |
 | Nothing appears while Claude works | restart the Claude app so the hooks load; check `ls thinking/` during a long reply |
