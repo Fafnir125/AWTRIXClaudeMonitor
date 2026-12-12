@@ -52,6 +52,7 @@ SESSION_APP, WEEK_APP, ISSUE_APP = "claude_session", "claude_week", "claude_issu
 THINKING_DIR = os.path.join(HERE, "thinking")
 THINKING_STALE_SECONDS = 90
 LOGIN_WARNING_DAYS = 3
+SESSION_WARNING_SECONDS = 8
 
 
 def thinking_active():
@@ -239,6 +240,10 @@ class Awtrix:
         body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"/ICONS/{name}.gif\"\r\n"
                 f"Content-Type: image/gif\r\n\r\n").encode() + gif + f"\r\n--{boundary}--\r\n".encode()
         return self._safe(f"icon {name}", lambda: self._request("edit", body, f"multipart/form-data; boundary={boundary}"))
+
+    def show_notification(self, payload, seconds):
+        body = json.dumps({**payload, "duration": seconds}, separators=(",", ":"))
+        return self._safe("notification", lambda: self._request("api/notify", body))
 
     def play_melody(self, rtttl):
         return self._safe("melody", lambda: self._request("api/rtttl", rtttl, "text/plain"))
@@ -461,6 +466,13 @@ class Screens:
         self._text(grid, 15, 1, "!", ORANGE)
         return self._app(grid, "clawd_grey")
 
+    def session_warning(self, used, until):
+        grid = self._grid()
+        self._session_bar(grid, until)
+        text = f"{min(used, 100)}%"
+        self._text(grid, 31 - self._text_width(text), 1, text, RED)
+        return self._app(grid, "clawd_panic")
+
     def login_needed(self):
         grid = self._grid()
         self._text(grid, 31 - self._text_width("LOGIN"), 1, "LOGIN", ORANGE)
@@ -594,16 +606,16 @@ class Monitor:
         self.notify(f"{problem} - run in Terminal: claude auth login")
 
     def warn_session(self, usage):
-        """One short notification per session window once the limit is nearly used up."""
+        """Shown briefly on the clock, once per session window, even if Claude is idle."""
         limit = self.cfg["SessionWarningPercent"]
         if not limit or usage["session"] < limit:
             self.session_warned = False
             return
         if self.session_warned:
             return
-        self.session_warned = True
-        reset = usage["session_reset"]
-        self.notify(f"Session {usage['session']}% used" + (f", resets at {reset.astimezone():%H:%M}" if reset else ""))
+        screen = self.screens.session_warning(usage["session"], until_reset(usage["session_reset"]))
+        # If the clock is unreachable, the next poll tries again.
+        self.session_warned = self.clock.show_notification(screen, SESSION_WARNING_SECONDS)
 
     @staticmethod
     def notify(message):
