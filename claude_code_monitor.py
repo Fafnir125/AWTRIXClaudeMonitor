@@ -40,6 +40,7 @@ DEFAULTS = {
     # Refresh an expired keychain login with a one-word Haiku prompt via the Claude CLI.
     "AutoRefreshLogin": True,
     "SessionWarningPercent": 90,
+    "SessionWarningSound": "warn:d=16,o=6,b=160:e,p,e",
     # Read by thinking_hook.sh: how long a turn must run before the screens appear.
     "ThinkingDelaySeconds": 60,
     # Seven [start, end] hour pairs, Monday first; end may exceed 24 to run past midnight.
@@ -614,6 +615,8 @@ class Monitor:
         if self.session_warned:
             return
         screen = self.screens.session_warning(usage["session"], until_reset(usage["session_reset"]))
+        if self.cfg["SessionWarningSound"] and sound_allowed(self.cfg["SoundWindows"]):
+            screen["rtttl"] = self.cfg["SessionWarningSound"]
         # If the clock is unreachable, the next poll tries again.
         self.session_warned = self.clock.show_notification(screen, SESSION_WARNING_SECONDS)
 
