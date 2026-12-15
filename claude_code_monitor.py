@@ -27,6 +27,8 @@ CONFIG_FILE = os.path.join(HERE, "config.json")
 DEFAULTS = {
     "AwtrixHost": "",
     "PollIntervalMinutes": 2,
+    # With the token from setup_token.sh: how often to poll while Claude is idle.
+    "IdlePollMinutes": 30,
     "StaleAfterFailures": 3,
     "CelebrationSeconds": 60,
     "CelebrationSound": True,
@@ -35,6 +37,7 @@ DEFAULTS = {
     "WeekPeekSeconds": 5,
     "UsageBaseUrl": "https://api.anthropic.com",
     "KeychainService": "Claude Code-credentials",
+    "MonitorTokenService": "AWTRIXClaudeMonitor-token",
     # Empty = find `claude` on PATH, ~/.local/bin, /opt/homebrew/bin or /usr/local/bin.
     "ClaudeCli": "",
     # Refresh an expired keychain login with a one-word Haiku prompt via the Claude CLI.
@@ -97,6 +100,13 @@ def parse_time(value):
 
 
 # --- Credentials (macOS keychain instead of ~/.claude/.credentials.json) ---------------
+
+def read_monitor_token(service):
+    """The long-lived token stored by setup_token.sh, or None. Raises TimeoutExpired."""
+    token = subprocess.run(["security", "find-generic-password", "-s", service, "-w"],
+                           capture_output=True, text=True, timeout=10).stdout.strip()
+    return token or None
+
 
 def read_credentials(service):
     """None means logged out. A keychain that does not answer (e.g. while the Mac wakes
@@ -189,6 +199,51 @@ def get_usage(base_url, token):
         w = payload.get(key) or {}
         pct = int(min(max(round(w.get("utilization") or 0), 0), 100))
         return pct, parse_time(w.get("resets_at"))
+
+    s_pct, s_reset = window("five_hour")
+    w_pct, w_reset = window("seven_day")
+    return "ok", {"session": s_pct, "session_reset": s_reset, "week": w_pct, "week_reset": w_reset}
+
+
+def get_usage_via_cli(configured_cli, token):
+    """Same result as get_usage, for the token from setup_token.sh, which may not call the
+    usage endpoint. Claude sends the limits along with every reply, so this makes one tiny
+    Haiku request (about 550 tokens) through the Claude CLI and reads them from there."""
+    cli = find_claude_cli(configured_cli)
+    if not cli:
+        return "transient", "Claude CLI not found - set ClaudeCli in config.json"
+    home = os.path.expanduser("~")
+    env = {"HOME": home, "USER": os.environ.get("USER", ""), "PATH": CLI_SEARCH_PATH.format(home=home),
+           "AWTRIX_CLAUDE_MONITOR": "1", "CLAUDE_CODE_OAUTH_TOKEN": token}
+    try:
+        out = subprocess.run(
+            [cli, "-p", "Reply with OK", "--model", "haiku", "--output-format", "stream-json", "--verbose",
+             "--system-prompt", "Reply with OK.", "--tools", "", "--strict-mcp-config",
+             "--disable-slash-commands", "--no-session-persistence", "--settings", '{"disableAllHooks": true}'],
+            env=env, cwd="/tmp", capture_output=True, text=True, timeout=90).stdout
+    except (OSError, subprocess.SubprocessError) as ex:
+        return "transient", type(ex).__name__
+
+    windows, error = None, None
+    for line in out.splitlines():
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if msg.get("type") == "rate_limit_event":
+            windows = (msg.get("rate_limit_info") or {}).get("unifiedWindows") or windows
+        elif msg.get("type") == "result" and msg.get("is_error"):
+            error = str(msg.get("result") or msg.get("subtype"))
+    if windows is None:
+        if error and any(word in error.lower() for word in ("auth", "401", "403", "token")):
+            return "unauthorized", None
+        return "transient", (error or "no limit info in the reply")[:80]
+
+    def window(key):
+        w = windows.get(key) or {}
+        pct = int(min(max(round((w.get("utilization") or 0) * 100), 0), 100))
+        reset = w.get("resetsAt")
+        return pct, datetime.fromtimestamp(reset, timezone.utc) if reset else None
 
     s_pct, s_reset = window("five_hour")
     w_pct, w_reset = window("seven_day")
@@ -524,6 +579,7 @@ class Monitor:
         self.needs_login = False
         self.last_login_warning = 0.0
         self.session_warned = False
+        self.uses_monitor_token = False
         self.active = False
         self.lock = threading.Lock()
 
@@ -535,21 +591,30 @@ class Monitor:
         next_poll = 0.0
         while True:
             if time.monotonic() >= next_poll:
-                next_poll = time.monotonic() + self.poll_seconds
                 try:
                     with self.lock:
                         self.poll_once()
                 except Exception:
                     log.exception("Poll cycle failed; retrying on next tick")
+                next_poll = time.monotonic() + self.poll_interval()
             active = thinking_active()
             if active != self.active:
                 self.active = active
+                if active and self.uses_monitor_token:
+                    next_poll = 0.0
                 try:
                     with self.lock:
                         self.on_thinking_changed()
                 except Exception:
                     log.exception("Showing or hiding the Claude screens failed")
             time.sleep(2)
+
+    def poll_interval(self):
+        # Each poll with the monitor token is a small request, so poll often only while
+        # Claude is working. Usage rarely changes much while it is idle.
+        if self.uses_monitor_token and not self.active:
+            return self.cfg["IdlePollMinutes"] * 60
+        return self.poll_seconds
 
     def on_thinking_changed(self):
         if not self.active:
@@ -596,15 +661,16 @@ class Monitor:
             log.info("Display is now stale: %s", reason)
         self.stale, self.needs_login = True, needs_login
         if needs_login:
-            self.warn_login("Claude login expired")
+            self.warn_login("Claude token rejected" if self.uses_monitor_token else "Claude login expired")
 
     def warn_login(self, problem):
         """Once a day and only in the daytime, so the warning is not lost overnight."""
         if time.time() - self.last_login_warning < 86400 or not 9 <= datetime.now().hour < 21:
             return
         self.last_login_warning = time.time()
-        log.warning("%s - run: claude auth login", problem)
-        self.notify(f"{problem} - run in Terminal: claude auth login")
+        fix = "./setup_token.sh in the monitor folder" if self.uses_monitor_token else "claude auth login"
+        log.warning("%s - run: %s", problem, fix)
+        self.notify(f"{problem} - run in Terminal: {fix}")
 
     def warn_session(self, usage):
         """Shown briefly on the clock, once per session window, even if Claude is idle."""
@@ -630,9 +696,15 @@ class Monitor:
 
     def update_state(self):
         try:
-            creds = read_credentials(self.cfg["KeychainService"])
+            monitor_token = read_monitor_token(self.cfg["MonitorTokenService"])
+            creds = None if monitor_token else read_credentials(self.cfg["KeychainService"])
         except subprocess.TimeoutExpired:
             return self.transient_failure("keychain timeout")
+        self.uses_monitor_token = monitor_token is not None
+        if monitor_token:
+            if not self.rate_limit_paused():
+                self.apply_usage(*get_usage_via_cli(self.cfg["ClaudeCli"], monitor_token))
+            return
         if creds is None:
             return self.mark_stale("credentials missing or unreadable", needs_login=True)
         token, expires_at, login_ends = creds
@@ -666,13 +738,18 @@ class Monitor:
             self.stale, self.failures = False, 0
             return
 
+        if not self.rate_limit_paused():
+            self.apply_usage(*get_usage(self.cfg["UsageBaseUrl"], token))
+
+    def rate_limit_paused(self):
         if self.paused_until:
-            if t.timestamp() < self.paused_until:
-                return
+            if time.time() < self.paused_until:
+                return True
             log.info("Rate-limit pause ended; resuming usage polling")
             self.paused_until = None
+        return False
 
-        kind, value = get_usage(self.cfg["UsageBaseUrl"], token)
+    def apply_usage(self, kind, value):
         if kind == "ok":
             if self.stale:
                 log.info("Usage data is fresh: session %s%%, weekly %s%%", value["session"], value["week"])
@@ -681,11 +758,11 @@ class Monitor:
             self.needs_login = False
             self.warn_session(value)
         elif kind == "unauthorized":
-            self.mark_stale("usage endpoint rejected the token (401/403)", needs_login=True)
+            self.mark_stale("Claude rejected the token (401/403)", needs_login=True)
         elif kind == "ratelimited":
             pause = value if value and value > self.poll_seconds else self.poll_seconds
             log.info("Rate limited; pausing usage calls for %ss", pause)
-            self.paused_until = t.timestamp() + pause
+            self.paused_until = time.time() + pause
         else:
             self.transient_failure(value)
 

@@ -18,7 +18,7 @@ Everything else stays as in the original: Clawd walks while you have room, panic
 | <img src="docs/images/week.gif" width="204" alt="Weekly screen"> | `WEEK` with percent | weekly usage, red above 90 % |
 | <img src="docs/images/issue.gif" width="204" alt="Grey screen with !"> | Grey with an orange `!` | no fresh data (offline, no answer …) |
 | <img src="docs/images/celebration.gif" width="204" alt="Confetti"> | Confetti and melody | a session or weekly window has reset |
-| `LOGIN` in orange | | the Claude login has expired: run `claude auth login` |
+| `LOGIN` in orange | | the token or login no longer works: run `./setup_token.sh` (or `claude auth login`) |
 
 ## What you need
 
@@ -54,12 +54,27 @@ python3 demo.py        # 8 seconds per screen; python3 demo.py 3 for a quick run
 
 ## How the Claude connection works
 
-The usage numbers come from the same endpoint that powers the usage bars in Claude's settings. Reading them costs no tokens.
+There are two ways for the monitor to get your numbers. The first one is recommended.
 
-- **Login:** Claude Code stores its login in the macOS keychain under `Claude Code-credentials`. The monitor reads it from there through the `security` command. It never writes it, logs it or sends it anywhere except `api.anthropic.com`.
-- **Keeping it fresh:** The login expires after a few hours. The terminal CLI refreshes it whenever you use it. The **desktop app keeps its own login** and does not update the keychain. So when the stored login has expired, the monitor runs `claude -p "Reply with OK" --model haiku` once, at most every 30 minutes, which makes the CLI refresh it. That is a tiny Haiku request that counts against your plan. Set `"AutoRefreshLogin": false` to switch it off; the clock then shows the last known numbers until you use the CLI yourself.
-- **Once every four weeks:** a Claude Code login ends after 28 days, no matter how often it is refreshed. A macOS notification warns you from three days before. Run `claude auth login` in Terminal and confirm in the browser; the monitor picks up the new login within 2 minutes.
-- **Your numbers are account-wide:** the session and weekly limits cover the desktop app, the CLI and claude.ai together, so the clock shows all of your usage.
+### Recommended: a token of its own (`setup_token.sh`)
+
+```bash
+./setup_token.sh
+```
+
+This runs `claude setup-token`, which creates a token that is valid for one year (confirm in the browser; you do not need to copy anything). The script tests the token and stores it in the keychain as `AWTRIXClaudeMonitor-token`. From then on the monitor uses only this token, and nothing else can log it out.
+
+- **How the numbers are read:** Claude sends your current limits along with every reply. So the monitor makes one tiny Haiku request (about 550 tokens, no tools, no history) through the Claude CLI and reads them from there. These requests count against your plan, so the monitor makes them every 2 minutes only while Claude is working and every 30 minutes otherwise (`IdlePollMinutes`).
+- **Once a year:** run `./setup_token.sh` again when the token expires; the clock shows `LOGIN` then.
+
+### Fallback: the Claude Code login
+
+Without that token, the monitor uses the Claude Code login from the keychain (`Claude Code-credentials`) and the endpoint that powers the usage bars in Claude's settings. Reading them costs no tokens, but this login is fragile:
+
+- It expires after a few hours, so the monitor lets the CLI refresh it with a tiny Haiku request (`AutoRefreshLogin`).
+- The Claude desktop app can invalidate it, sometimes within hours, and it ends after 28 days anyway. The clock then shows `LOGIN`; run `claude auth login` to log in again.
+
+Either way, the monitor never logs or writes a token and sends it only to Anthropic. **Your numbers are account-wide:** the session and weekly limits cover the desktop app, the CLI and claude.ai together.
 
 ## How "only while thinking" works
 
@@ -81,7 +96,8 @@ When you cancel a reply with Esc, Claude Code skips the `Stop` hook. So the mark
 | `AwtrixHost` | – | IP or hostname of the clock |
 | `PollIntervalMinutes` | `2` | how often usage is fetched |
 | `ThinkingDelaySeconds` | `60` | how long a reply must run before the screens appear |
-| `AutoRefreshLogin` | `true` | refresh an expired login through the CLI (see above) |
+| `IdlePollMinutes` | `30` | with the monitor's own token: how often usage is fetched while Claude is idle |
+| `AutoRefreshLogin` | `true` | without that token: refresh an expired login through the CLI (see above) |
 | `SessionWarningPercent` | `85` | once this much of the session is used, the clock shows a short warning (8 seconds, once per session window, even while Claude is idle); `0` turns it off |
 | `SessionWarningSound` | two short beeps | [RTTTL](https://en.wikipedia.org/wiki/Ring_Tone_Text_Transfer_Language) tone for that warning, only within `SoundWindows`; `""` keeps it silent |
 | `ClaudeCli` | `""` | path to `claude`; empty searches the usual places |

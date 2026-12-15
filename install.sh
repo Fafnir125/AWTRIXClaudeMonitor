@@ -101,6 +101,8 @@ echo "    (Later: System Settings → Privacy & Security → Local Network → P
 echo "  • It may also ask whether 'security' may read the 'Claude Code-credentials' keychain item:"
 echo "    click Always Allow."
 echo "  • Restart the Claude app (or open a new Claude Code session) so the hooks are picked up."
+echo "  • Recommended: give the monitor a token of its own, so it never gets logged out:"
+echo "    \"$HERE/setup_token.sh\""
 echo
 echo "Try all screens:  python3 \"$HERE/demo.py\""
 echo "Log file:         $HERE/monitor.log"
